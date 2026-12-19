@@ -1,0 +1,74 @@
+:root {
+  /* Core Surfaces & Canvas (Design Spec Sheet + Main Layout Reference) */
+  --bg-canvas: #101214;
+  --bg-canvas-deep: #0b0d0f;
+  --bg-surface: #181a1e;
+  --bg-slate: #1c1f22;
+  --bg-surface-hover: #23272c;
+  --bg-glass: rgba(18, 20, 23, 0.78);
+  --bg-glass-strong: rgba(16, 18, 20, 0.92);
+
+  /* Warm Metallic Accents */
+  --accent-champagne: #d6c29f;
+  --accent-gold: #d4af37;
+  --accent-gold-button: #d8b44c;
+  --accent-gold-hover: #e5c35f;
+  --accent-gold-muted: rgba(212, 175, 55, 0.28);
+  --accent-gold-soft: rgba(212, 175, 55, 0.12);
+  --accent-gold-glow: rgba(212, 175, 55, 0.32);
+
+  /* Typography Colors */
+  --text-primary: #f4f4f6;
+  --text-ivory: #f5efe2;
+  --text-secondary: #a0a5ad;
+  --text-muted: #7c828c;
+  --text-inverse: #101214;
+
+  /* Semantic Status Colors */
+  --status-success: #52c48c;
+  --status-success-bg: rgba(82, 196, 140, 0.14);
+  --status-warning: #e5b84b;
+  --status-warning-bg: rgba(229, 184, 75, 0.15);
+  --status-danger: #e2645a;
+  --status-danger-bg: rgba(226, 100, 90, 0.15);
+  --status-info: #6fa8dc;
+  --status-info-bg: rgba(111, 168, 220, 0.15);
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-medium: rgba(255, 255, 255, 0.14);
+  --border-gold: rgba(212, 175, 55, 0.28);
+  --border-gold-strong: rgba(212, 175, 55, 0.55);
+
+  /* Typography Families */
+  --font-serif: 'Playfair Display', 'Cormorant Garamond', Georgia, serif;
+  --font-display: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Layout & Spacing */
+  --container-max: 1240px;
+  --gutter: 24px;
+  --nav-height: 76px;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
+
+  /* Shadows & Elevation */
+  --shadow-slate: 0 20px 40px rgba(0, 0, 0, 0.65);
+  --shadow-bento: 0 18px 42px rgba(0, 0, 0, 0.55);
+  --shadow-gold-glow: 0 4px 20px rgba(214, 194, 159, 0.28);
+  --shadow-nav: 0 12px 32px rgba(0, 0, 0, 0.5);
+
+  /* Motion */
+  --ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 180ms var(--ease-editorial);
+  --transition-base: 320ms var(--ease-editorial);
+  --transition-slow: 480ms var(--ease-editorial);
+
+  /* Subtle SVG Grain Texture Data URI for Slate Cards */
+  --slate-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+}

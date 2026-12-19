@@ -1,0 +1,489 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Cocina Guerrero
+// ===============================================================
+//
+// This security rules file assumes the following top-level collections:
+//
+// 1. Collection: users
+//    Document ID: {uid} (matches Firebase Auth UID)
+//    Fields:
+//      - uid: string (required, immutable, 1..128 chars, must match {uid})
+//      - email: string (required, immutable for non-admins, valid email, 3..254 chars)
+//      - displayName: string (required, 1..100 chars)
+//      - phone: string | null (optional, <= 30 chars)
+//      - role: string (required, enum: 'customer' | 'admin'; 'customer' on self-create, immutable for non-admins)
+//      - savedAddresses: list<string> | null (optional, <= 10 items, each <= 300 chars)
+//      - createdAt: timestamp (required, immutable, recent on create)
+//      - updatedAt: timestamp | null (optional)
+//
+// 2. Collection: menuItems
+//    Document ID: {itemId}
+//    Fields:
+//      - name: string (required, 1..120 chars)
+//      - category: string (required, enum: 'entree' | 'side' | 'catering_special')
+//      - subCategory: string | null (optional, <= 80 chars)
+//      - price: number (required, 0..10000)
+//      - description: string (required, 1..1000 chars)
+//      - imageUrl: string (required, valid http(s) URL or relative path without '..', 1..2048 chars)
+//      - badge: string | null (optional, <= 60 chars)
+//      - isSignature: bool (required)
+//      - isAvailable: bool (required)
+//      - modifiers: map | null (optional, <= 20 keys)
+//      - sortOrder: number | null (optional, 0..10000)
+//      - updatedAt: timestamp | null (optional)
+//
+// 3. Collection: orders
+//    Document ID: {orderId}
+//    Fields:
+//      - userId: string (required, immutable, 1..128 chars, matches auth.uid on create)
+//      - customerName: string (required, immutable after create, 1..100 chars)
+//      - customerPhone: string (required, immutable after create, 1..30 chars)
+//      - customerEmail: string | null (optional, immutable after create, valid email or empty, <= 254 chars)
+//      - items: list<map> (required, immutable after create, 1..50 items)
+//      - subtotal: number (required, immutable after create, 0..100000)
+//      - tax: number (required, immutable after create, 0..50000)
+//      - total: number (required, immutable after create, > 0 and <= 150000)
+//      - status: string (required, enum: 'pending' | 'preparing' | 'ready' | 'completed' | 'cancelled')
+//      - pickupTime: string | timestamp (required, immutable after create; string 1..100 chars or timestamp)
+//      - notes: string | null (optional, immutable after create, <= 500 chars)
+//      - createdAt: timestamp (required, immutable, recent on create)
+//      - updatedAt: timestamp | null (optional)
+//
+// 4. Collection: cateringInquiries
+//    Document ID: {inquiryId}
+//    Fields:
+//      - userId: string (required, immutable, 1..128 chars, matches auth.uid on create)
+//      - clientName: string (required, immutable, 1..100 chars)
+//      - clientEmail: string (required, immutable, valid email, 3..254 chars)
+//      - clientPhone: string (required, immutable, 1..30 chars)
+//      - eventDate: string | timestamp (required, immutable; string 1..100 chars or timestamp)
+//      - guestCount: number (required, immutable, 1..2000)
+//      - eventType: string (required, immutable, 1..100 chars)
+//      - serviceStyle: string | null (optional, immutable, <= 100 chars)
+//      - preferredMenuItems: list<string> | null (optional, immutable, <= 30 items, each <= 120 chars)
+//      - dietaryNotes: string | null (optional, immutable, <= 1000 chars)
+//      - estimatedBudget: string (required, immutable, 1..100 chars)
+//      - eventLocation: string | null (optional, immutable, <= 300 chars)
+//      - status: string (required, enum: 'new' | 'reviewed' | 'quoted' | 'confirmed' | 'declined')
+//      - chefNotes: string | null (optional, admin-only, <= 2000 chars)
+//      - quotedAmount: number | null (optional, admin-only, 0..500000)
+//      - createdAt: timestamp (required, immutable, recent on create)
+//      - updatedAt: timestamp | null (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Trusted Admin check: Firebase custom claim OR pre-existing users/{uid}.role == 'admin'
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.admin == true ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+      );
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidImageUrl(url) {
+      return url is string &&
+        url.size() >= 1 &&
+        url.size() <= 2048 &&
+        !url.matches(".*\\.\\..*") &&
+        (
+          url.matches("^https://.+") ||
+          url.matches("^http://.+") ||
+          url.matches("^/[a-zA-Z0-9/_ %.-]+$")
+        );
+    }
+
+    function isValidDateOrTimestamp(val) {
+      return val is timestamp ||
+        (val is string && val.size() >= 1 && val.size() <= 100);
+    }
+
+    // Allows serverTimestamp() and tolerates minor client clock skew (±5m) while blocking back/future-dating
+    function isRecentTimestamp(ts) {
+      return ts is timestamp &&
+        ts >= request.time - duration.value(5, 'm') &&
+        ts <= request.time + duration.value(5, 'm');
+    }
+
+    // Deep inspection for users.savedAddresses (max 10 strings, <= 300 chars each)
+    function isValidAddressList(list) {
+      return list is list &&
+        list.size() <= 10 &&
+        (list.size() < 1 || isBoundedString(list[0], 300)) &&
+        (list.size() < 2 || isBoundedString(list[1], 300)) &&
+        (list.size() < 3 || isBoundedString(list[2], 300)) &&
+        (list.size() < 4 || isBoundedString(list[3], 300)) &&
+        (list.size() < 5 || isBoundedString(list[4], 300)) &&
+        (list.size() < 6 || isBoundedString(list[5], 300)) &&
+        (list.size() < 7 || isBoundedString(list[6], 300)) &&
+        (list.size() < 8 || isBoundedString(list[7], 300)) &&
+        (list.size() < 9 || isBoundedString(list[8], 300)) &&
+        (list.size() < 10 || isBoundedString(list[9], 300));
+    }
+
+    // Deep inspection for cateringInquiries.preferredMenuItems (max 30 strings, <= 120 chars each)
+    function isValidPreferredMenuList(list) {
+      return list is list &&
+        list.size() <= 30 &&
+        (list.size() < 1 || isBoundedString(list[0], 120)) &&
+        (list.size() < 2 || isBoundedString(list[1], 120)) &&
+        (list.size() < 3 || isBoundedString(list[2], 120)) &&
+        (list.size() < 4 || isBoundedString(list[3], 120)) &&
+        (list.size() < 5 || isBoundedString(list[4], 120)) &&
+        (list.size() < 6 || isBoundedString(list[5], 120)) &&
+        (list.size() < 7 || isBoundedString(list[6], 120)) &&
+        (list.size() < 8 || isBoundedString(list[7], 120)) &&
+        (list.size() < 9 || isBoundedString(list[8], 120)) &&
+        (list.size() < 10 || isBoundedString(list[9], 120)) &&
+        (list.size() < 11 || isBoundedString(list[10], 120)) &&
+        (list.size() < 12 || isBoundedString(list[11], 120)) &&
+        (list.size() < 13 || isBoundedString(list[12], 120)) &&
+        (list.size() < 14 || isBoundedString(list[13], 120)) &&
+        (list.size() < 15 || isBoundedString(list[14], 120)) &&
+        (list.size() < 16 || isBoundedString(list[15], 120)) &&
+        (list.size() < 17 || isBoundedString(list[16], 120)) &&
+        (list.size() < 18 || isBoundedString(list[17], 120)) &&
+        (list.size() < 19 || isBoundedString(list[18], 120)) &&
+        (list.size() < 20 || isBoundedString(list[19], 120)) &&
+        (list.size() < 21 || isBoundedString(list[20], 120)) &&
+        (list.size() < 22 || isBoundedString(list[21], 120)) &&
+        (list.size() < 23 || isBoundedString(list[22], 120)) &&
+        (list.size() < 24 || isBoundedString(list[23], 120)) &&
+        (list.size() < 25 || isBoundedString(list[24], 120)) &&
+        (list.size() < 26 || isBoundedString(list[25], 120)) &&
+        (list.size() < 27 || isBoundedString(list[26], 120)) &&
+        (list.size() < 28 || isBoundedString(list[27], 120)) &&
+        (list.size() < 29 || isBoundedString(list[28], 120)) &&
+        (list.size() < 30 || isBoundedString(list[29], 120));
+    }
+
+    function isValidOrderItemMap(item) {
+      return item is map && item.keys().size() >= 1 && item.keys().size() <= 20;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields(data, [
+          'uid', 'email', 'displayName', 'phone', 'role',
+          'savedAddresses', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['uid', 'email', 'displayName', 'role', 'createdAt']) &&
+        isNonEmptyString(data.uid, 128) &&
+        data.uid == userId &&
+        isValidEmail(data.email) &&
+        isNonEmptyString(data.displayName, 100) &&
+        isValidOptionalString(data, 'phone', 30) &&
+        data.role is string &&
+        data.role in ['customer', 'admin'] &&
+        (!('savedAddresses' in data) || data.savedAddresses == null || isValidAddressList(data.savedAddresses)) &&
+        data.createdAt is timestamp &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidMenuItem(data) {
+      return hasOnlyAllowedFields(data, [
+          'name', 'category', 'subCategory', 'price', 'description',
+          'imageUrl', 'badge', 'isSignature', 'isAvailable',
+          'modifiers', 'sortOrder', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'name', 'category', 'price', 'description',
+          'imageUrl', 'isSignature', 'isAvailable'
+        ]) &&
+        isNonEmptyString(data.name, 120) &&
+        data.category is string &&
+        data.category in ['entree', 'side', 'catering_special'] &&
+        isValidOptionalString(data, 'subCategory', 80) &&
+        data.price is number &&
+        data.price >= 0 &&
+        data.price <= 10000 &&
+        isNonEmptyString(data.description, 1000) &&
+        isValidImageUrl(data.imageUrl) &&
+        isValidOptionalString(data, 'badge', 60) &&
+        data.isSignature is bool &&
+        data.isAvailable is bool &&
+        (!('modifiers' in data) || data.modifiers == null || (data.modifiers is map && data.modifiers.keys().size() <= 20)) &&
+        (!('sortOrder' in data) || data.sortOrder == null || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidOrder(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId', 'customerName', 'customerPhone', 'customerEmail',
+          'items', 'subtotal', 'tax', 'total', 'status',
+          'pickupTime', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'userId', 'customerName', 'customerPhone', 'items',
+          'subtotal', 'tax', 'total', 'status', 'pickupTime', 'createdAt'
+        ]) &&
+        isNonEmptyString(data.userId, 128) &&
+        isNonEmptyString(data.customerName, 100) &&
+        isNonEmptyString(data.customerPhone, 30) &&
+        (!('customerEmail' in data) || data.customerEmail == null || data.customerEmail == '' || isValidEmail(data.customerEmail)) &&
+        data.items is list &&
+        data.items.size() >= 1 &&
+        data.items.size() <= 50 &&
+        isValidOrderItemMap(data.items[0]) &&
+        (data.items.size() < 2 || isValidOrderItemMap(data.items[1])) &&
+        (data.items.size() < 3 || isValidOrderItemMap(data.items[2])) &&
+        (data.items.size() < 4 || isValidOrderItemMap(data.items[3])) &&
+        (data.items.size() < 5 || isValidOrderItemMap(data.items[4])) &&
+        data.subtotal is number &&
+        data.subtotal >= 0 &&
+        data.subtotal <= 100000 &&
+        data.tax is number &&
+        data.tax >= 0 &&
+        data.tax <= 50000 &&
+        data.total is number &&
+        data.total > 0 &&
+        data.total <= 150000 &&
+        data.status is string &&
+        data.status in ['pending', 'preparing', 'ready', 'completed', 'cancelled'] &&
+        isValidDateOrTimestamp(data.pickupTime) &&
+        isValidOptionalString(data, 'notes', 500) &&
+        data.createdAt is timestamp &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidOrderStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == nextStatus ||
+        (prevStatus == 'pending' && nextStatus in ['preparing', 'ready', 'cancelled']) ||
+        (prevStatus == 'preparing' && nextStatus in ['ready', 'completed', 'cancelled']) ||
+        (prevStatus == 'ready' && nextStatus in ['completed', 'cancelled']);
+    }
+
+    function isValidCateringInquiry(data) {
+      return hasOnlyAllowedFields(data, [
+          'userId', 'clientName', 'clientEmail', 'clientPhone',
+          'eventDate', 'guestCount', 'eventType', 'serviceStyle',
+          'preferredMenuItems', 'dietaryNotes', 'estimatedBudget',
+          'eventLocation', 'status', 'chefNotes', 'quotedAmount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'userId', 'clientName', 'clientEmail', 'clientPhone',
+          'eventDate', 'guestCount', 'eventType', 'estimatedBudget',
+          'status', 'createdAt'
+        ]) &&
+        isNonEmptyString(data.userId, 128) &&
+        isNonEmptyString(data.clientName, 100) &&
+        isValidEmail(data.clientEmail) &&
+        isNonEmptyString(data.clientPhone, 30) &&
+        isValidDateOrTimestamp(data.eventDate) &&
+        data.guestCount is number &&
+        data.guestCount >= 1 &&
+        data.guestCount <= 2000 &&
+        isNonEmptyString(data.eventType, 100) &&
+        isValidOptionalString(data, 'serviceStyle', 100) &&
+        (!('preferredMenuItems' in data) || data.preferredMenuItems == null || isValidPreferredMenuList(data.preferredMenuItems)) &&
+        isValidOptionalString(data, 'dietaryNotes', 1000) &&
+        isNonEmptyString(data.estimatedBudget, 100) &&
+        isValidOptionalString(data, 'eventLocation', 300) &&
+        data.status is string &&
+        data.status in ['new', 'reviewed', 'quoted', 'confirmed', 'declined'] &&
+        isValidOptionalString(data, 'chefNotes', 2000) &&
+        (!('quotedAmount' in data) || data.quotedAmount == null || (data.quotedAmount is number && data.quotedAmount >= 0 && data.quotedAmount <= 500000)) &&
+        data.createdAt is timestamp &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    function isValidInquiryStatusTransition(prevStatus, nextStatus) {
+      return prevStatus == nextStatus ||
+        (prevStatus == 'new' && nextStatus in ['reviewed', 'quoted', 'declined']) ||
+        (prevStatus == 'reviewed' && nextStatus in ['quoted', 'confirmed', 'declined']) ||
+        (prevStatus == 'quoted' && nextStatus in ['confirmed', 'declined']) ||
+        (prevStatus == 'confirmed' && nextStatus == 'declined');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User Profiles (PII-protected: owner or admin only)
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isValidUser(request.resource.data, uid) &&
+        isRecentTimestamp(request.resource.data.createdAt) &&
+        (
+          (
+            isOwner(uid) &&
+            uidUnchanged() &&
+            request.resource.data.role == 'customer'
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isValidUser(request.resource.data, uid) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid', 'createdAt']) &&
+        (
+          (
+            isOwner(uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'displayName', 'phone', 'savedAddresses', 'updatedAt'
+            ]) &&
+            areImmutableFieldsUnchanged(['role', 'email'])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. Menu Catalog (Public read for browsing; Admin-only writes)
+    match /menuItems/{itemId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+        isValidMenuItem(request.resource.data);
+
+      allow update: if isAdmin() &&
+        isValidMenuItem(request.resource.data);
+
+      allow delete: if isAdmin();
+    }
+
+    // 3. Food-on-the-Go Orders (Owner or Admin read; strict create/update workflows)
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticated() &&
+        isValidOrder(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        isRecentTimestamp(request.resource.data.createdAt);
+
+      allow update: if isValidOrder(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        areImmutableFieldsUnchanged([
+          'userId', 'customerName', 'customerPhone', 'customerEmail',
+          'items', 'subtotal', 'tax', 'total', 'pickupTime', 'notes', 'createdAt'
+        ]) &&
+        (
+          (
+            isAdmin() &&
+            isValidOrderStatusTransition(resource.data.status, request.resource.data.status)
+          ) ||
+          (
+            isDocOwner() &&
+            resource.data.status == 'pending' &&
+            request.resource.data.status == 'cancelled'
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 4. Catering Inquiries (Owner or Admin read; Admin-only review/quote updates)
+    match /cateringInquiries/{inquiryId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticated() &&
+        isValidCateringInquiry(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'new' &&
+        (!('chefNotes' in request.resource.data) || request.resource.data.chefNotes == null) &&
+        (!('quotedAmount' in request.resource.data) || request.resource.data.quotedAmount == null) &&
+        isRecentTimestamp(request.resource.data.createdAt);
+
+      allow update: if isAdmin() &&
+        isValidCateringInquiry(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'chefNotes', 'quotedAmount', 'updatedAt'
+        ]) &&
+        areImmutableFieldsUnchanged([
+          'userId', 'clientName', 'clientEmail', 'clientPhone',
+          'eventDate', 'guestCount', 'eventType', 'serviceStyle',
+          'preferredMenuItems', 'dietaryNotes', 'estimatedBudget',
+          'eventLocation', 'createdAt'
+        ]) &&
+        isValidInquiryStatusTransition(resource.data.status, request.resource.data.status);
+
+      allow delete: if false;
+    }
+
+    // 5. Explicit Default Deny for all other paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
