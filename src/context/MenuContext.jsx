@@ -1,13 +1,43 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { SEED_MENU_ITEMS } from '../data/menuSeedData';
 import {
+  createMenuItem,
+  deleteMenuItem,
   seedMenuCatalogToFirestore,
   subscribeMenuItems,
   toggleMenuItemAvailability,
+  updateMenuItem,
   updateMenuItemPrice,
 } from '../firebase/firestoreService';
 
 const MenuContext = createContext(null);
+
+function deriveTagSummary(item) {
+  if (item.tagSummary) return item.tagSummary;
+  const requiredGroups = item.modifiers?.required || [];
+  if (requiredGroups.length > 0 && requiredGroups[0].options?.length > 0) {
+    return requiredGroups[0].options.join(' • ');
+  }
+  if (item.category === 'side') return 'Scratch-Made Side';
+  if (item.category === 'catering_special') return 'Chef Catering Special';
+  return 'Made From Scratch';
+}
+
+function hydrateMenuItem(docItem, index, seedById) {
+  const fallback = seedById.get(docItem.id) || {};
+  const merged = { ...fallback, ...docItem };
+  const filterGroup =
+    merged.subCategory ||
+    merged.filterGroup ||
+    (merged.category === 'side' ? 'sides' : 'plates');
+  const sealText = merged.sealText || String(index + 1).padStart(2, '0');
+  return {
+    ...merged,
+    filterGroup,
+    sealText,
+    tagSummary: deriveTagSummary(merged),
+  };
+}
 
 export function MenuProvider({ children }) {
   const [menuItems, setMenuItems] = useState(SEED_MENU_ITEMS);
@@ -19,12 +49,8 @@ export function MenuProvider({ children }) {
     const unsubscribe = subscribeMenuItems(
       (docs) => {
         if (docs.length > 0) {
-          // Merge any missing UI-only defaults (like sealText/filterGroup) from seed data by id
           const seedById = new Map(SEED_MENU_ITEMS.map((item) => [item.id, item]));
-          const hydrated = docs.map((docItem) => {
-            const fallback = seedById.get(docItem.id) || {};
-            return { ...fallback, ...docItem };
-          });
+          const hydrated = docs.map((docItem, idx) => hydrateMenuItem(docItem, idx, seedById));
           setMenuItems(hydrated);
           setIsLiveFirestore(true);
         } else {
@@ -53,28 +79,29 @@ export function MenuProvider({ children }) {
   }, []);
 
   const setItemAvailability = useCallback(async (itemId, nextAvailable) => {
-    // Optimistic local update for snappy UX even in demo/offline mode
     setMenuItems((prev) =>
       prev.map((item) => (item.id === itemId ? { ...item, isAvailable: nextAvailable } : item))
     );
-    try {
-      await toggleMenuItemAvailability(itemId, nextAvailable);
-    } catch (err) {
-      console.warn('Could not persist availability toggle to Firestore:', err.message);
-      throw err;
-    }
+    await toggleMenuItemAvailability(itemId, nextAvailable);
   }, []);
 
   const setItemPrice = useCallback(async (itemId, nextPrice) => {
     setMenuItems((prev) =>
       prev.map((item) => (item.id === itemId ? { ...item, price: Number(nextPrice) } : item))
     );
-    try {
-      await updateMenuItemPrice(itemId, nextPrice);
-    } catch (err) {
-      console.warn('Could not persist price update to Firestore:', err.message);
-      throw err;
-    }
+    await updateMenuItemPrice(itemId, nextPrice);
+  }, []);
+
+  const addMenuItem = useCallback(async (itemData) => {
+    return createMenuItem(itemData);
+  }, []);
+
+  const editMenuItem = useCallback(async (itemId, itemData) => {
+    return updateMenuItem(itemId, itemData);
+  }, []);
+
+  const removeMenuItem = useCallback(async (itemId) => {
+    await deleteMenuItem(itemId);
   }, []);
 
   const seedMenu = useCallback(async () => {
@@ -91,6 +118,9 @@ export function MenuProvider({ children }) {
       closeDishModal,
       setItemAvailability,
       setItemPrice,
+      addMenuItem,
+      editMenuItem,
+      removeMenuItem,
       seedMenu,
     }),
     [
@@ -102,6 +132,9 @@ export function MenuProvider({ children }) {
       closeDishModal,
       setItemAvailability,
       setItemPrice,
+      addMenuItem,
+      editMenuItem,
+      removeMenuItem,
       seedMenu,
     ]
   );

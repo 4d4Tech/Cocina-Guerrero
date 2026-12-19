@@ -6,7 +6,11 @@ import {
   UtensilsCrossed,
   Database,
   CheckCircle2,
+  Plus,
+  Pencil,
+  ShieldCheck,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useMenu } from '../context/MenuContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -15,18 +19,32 @@ import {
   updateCateringInquiryStatus,
   updateOrderStatus,
 } from '../firebase/firestoreService';
+import MenuItemFormModal from '../components/admin/MenuItemFormModal';
+import AdminAccountsPanel from '../components/admin/AdminAccountsPanel';
 
 const ORDER_STATUS_OPTIONS = ['pending', 'preparing', 'ready', 'completed', 'cancelled'];
 const INQUIRY_STATUS_OPTIONS = ['new', 'reviewed', 'quoted', 'confirmed', 'declined'];
 
 export default function AdminPage() {
-  const { menuItems, isLiveFirestore, setItemAvailability, seedMenu } = useMenu();
+  const { user, isSuperAdmin } = useAuth();
+  const {
+    menuItems,
+    isLiveFirestore,
+    setItemAvailability,
+    addMenuItem,
+    editMenuItem,
+    removeMenuItem,
+    seedMenu,
+  } = useMenu();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'menu' | 'catering'
+  const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'menu' | 'catering' | 'admins'
   const [orders, setOrders] = useState([]);
   const [inquiries, setInquiries] = useState([]);
   const [seeding, setSeeding] = useState(false);
+
+  const [isMenuModalOpen, setIsMenuModalOpen] = useState(false);
+  const [editingMenuItem, setEditingMenuItem] = useState(null);
 
   useEffect(() => {
     const unsubOrders = subscribeAllOrders(setOrders, (err) => {
@@ -72,6 +90,21 @@ export default function AdminPage() {
     }
   };
 
+  const handleSaveMenuItem = async (payload, itemId) => {
+    if (itemId) {
+      await editMenuItem(itemId, payload);
+      showToast(`Updated "${payload.name}" in live menu.`);
+    } else {
+      await addMenuItem(payload);
+      showToast(`Added "${payload.name}" to live menu!`);
+    }
+  };
+
+  const handleDeleteMenuItem = async (itemId, name) => {
+    await removeMenuItem(itemId);
+    showToast(`Removed "${name}" from menu.`);
+  };
+
   const handleInquiryUpdate = async (inquiryId, status, chefNotes, quotedAmount) => {
     try {
       const updates = { status };
@@ -90,6 +123,8 @@ export default function AdminPage() {
     (o) => o.status === 'pending' || o.status === 'preparing'
   ).length;
   const newInquiriesCount = inquiries.filter((i) => i.status === 'new').length;
+  const nextSortOrder =
+    menuItems.reduce((max, item) => Math.max(max, Number(item.sortOrder || 0)), 0) + 1;
 
   return (
     <>
@@ -107,27 +142,41 @@ export default function AdminPage() {
           <div className="page-hero__inner">
             <span className="eyebrow">
               <ChefHat size={14} style={{ display: 'inline', marginInlineEnd: '6px' }} />
-              Kitchen Command Center
+              {isSuperAdmin ? 'Super Admin • Kitchen Command Center' : 'Kitchen Command Center'}
             </span>
             <h1 className="page-hero__title">Chef Guerrero Admin</h1>
             <p style={{ color: 'var(--text-secondary)' }}>
-              Real-time order queue, instant stock toggles, and private catering inquiry management.
+              Real-time order queue, full menu item &amp; stock management, catering quotes
+              {isSuperAdmin ? ', and admin team access.' : '.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn btn--outline btn--sm"
-            disabled={seeding}
-            onClick={handleSeedCatalog}
-          >
-            <Database size={15} aria-hidden="true" />
-            {seeding
-              ? 'Seeding...'
-              : isLiveFirestore
-                ? 'Sync Seed Menu'
-                : 'Seed Menu to Firestore'}
-          </button>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                setEditingMenuItem(null);
+                setIsMenuModalOpen(true);
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />
+              Add Menu Item
+            </button>
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              disabled={seeding}
+              onClick={handleSeedCatalog}
+            >
+              <Database size={15} aria-hidden="true" />
+              {seeding
+                ? 'Seeding...'
+                : isLiveFirestore
+                  ? 'Sync Seed Menu'
+                  : 'Seed Menu to Firestore'}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -164,6 +213,18 @@ export default function AdminPage() {
               <Calendar size={16} aria-hidden="true" />
               Catering Inquiries ({newInquiriesCount} new)
             </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'admins'}
+                className={`tab-btn ${activeTab === 'admins' ? 'tab-btn--active' : ''}`}
+                onClick={() => setActiveTab('admins')}
+              >
+                <ShieldCheck size={16} aria-hidden="true" />
+                Admin Accounts
+              </button>
+            )}
           </div>
 
           {/* Tab 1: Orders */}
@@ -256,15 +317,42 @@ export default function AdminPage() {
             </div>
           )}
 
-          {/* Tab 2: Menu Stock Toggle */}
+          {/* Tab 2: Menu Stock & Item Editor */}
           {activeTab === 'menu' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                  marginBottom: '6px',
+                }}
+              >
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                  Add new dishes with photos and modifiers, edit pricing/details, or toggle live
+                  kitchen availability.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={() => {
+                    setEditingMenuItem(null);
+                    setIsMenuModalOpen(true);
+                  }}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  Add Menu Item
+                </button>
+              </div>
+
               {!isLiveFirestore && (
                 <div className="alert-banner alert-banner--info" style={{ marginBottom: '6px' }}>
                   <span>
                     Firestore <code>menuItems</code> collection is not seeded yet. Click{' '}
-                    <strong>Seed Menu to Firestore</strong> above to persist stock toggles in real
-                    time.
+                    <strong>Seed Menu to Firestore</strong> above or add your first dish to switch
+                    to live Firestore stock.
                   </span>
                 </div>
               )}
@@ -284,28 +372,34 @@ export default function AdminPage() {
                       gap: '14px',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: '1 1 280px' }}>
                       <img
                         src={item.imageUrl}
                         alt={item.name}
                         style={{
-                          width: '56px',
-                          height: '56px',
+                          width: '62px',
+                          height: '62px',
                           borderRadius: '10px',
                           objectFit: 'cover',
+                          border: '1px solid var(--border-subtle)',
+                          flexShrink: 0,
                         }}
                       />
                       <div>
-                        <strong style={{ fontSize: '1rem', color: 'var(--text-ivory)' }}>
-                          {item.name}
-                        </strong>
-                        <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '1rem', color: 'var(--text-ivory)' }}>
+                            {item.name}
+                          </strong>
+                          {item.isSignature && <span className="chip-tag chip-tag--gold">Signature</span>}
+                          {item.badge && <span className="chip-tag">{item.badge}</span>}
+                        </div>
+                        <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
                           ${Number(item.price).toFixed(2)} • {item.category}
                         </p>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <span
                         className={`status-badge ${
                           available ? 'status-badge--available' : 'status-badge--soldout'
@@ -313,6 +407,17 @@ export default function AdminPage() {
                       >
                         {available ? 'In Stock' : 'Sold Out'}
                       </span>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => {
+                          setEditingMenuItem(item);
+                          setIsMenuModalOpen(true);
+                        }}
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         className={`btn btn--sm ${available ? 'btn--danger' : 'btn--primary'}`}
@@ -345,8 +450,25 @@ export default function AdminPage() {
               )}
             </div>
           )}
+
+          {/* Tab 4: Super Admin — Admin Account Management */}
+          {activeTab === 'admins' && isSuperAdmin && (
+            <AdminAccountsPanel currentUid={user?.uid} />
+          )}
         </div>
       </section>
+
+      <MenuItemFormModal
+        isOpen={isMenuModalOpen}
+        editingItem={editingMenuItem}
+        nextSortOrder={nextSortOrder}
+        onClose={() => {
+          setIsMenuModalOpen(false);
+          setEditingMenuItem(null);
+        }}
+        onSave={handleSaveMenuItem}
+        onDelete={handleDeleteMenuItem}
+      />
     </>
   );
 }

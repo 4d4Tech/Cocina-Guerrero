@@ -2,9 +2,11 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
 initializeApp();
+const adminAuth = getAuth();
 const db = getFirestore();
 
 const TAX_RATE = 0.0825;
@@ -244,4 +246,192 @@ exports.onOrderStatusUpdate = onDocumentUpdated('orders/{orderId}', async (event
       message: `Hola ${after.customerName}! Your Cocina Guerrero order (#${orderId.slice(0, 6).toUpperCase()}) is hot and ready for pickup.`,
     });
   }
+});
+
+/**
+ * Helper: verify caller is a verified Super Admin
+ */
+function assertSuperAdmin(request) {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  if (request.auth.token?.superAdmin !== true) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only the Super Admin is authorized to manage admin accounts.'
+    );
+  }
+}
+
+/**
+ * 4. listAdminUsers (HTTPS Callable — Super Admin Only)
+ * Lists all Firestore user profiles with role == 'admin' along with their Auth custom claims.
+ */
+exports.listAdminUsers = onCall(async (request) => {
+  assertSuperAdmin(request);
+
+  const snap = await db.collection('users').where('role', '==', 'admin').get();
+  const admins = [];
+
+  for (const docSnap of snap.docs) {
+    const data = docSnap.data();
+    let isSuperAdmin = false;
+    try {
+      const authUser = await adminAuth.getUser(docSnap.id);
+      isSuperAdmin = authUser.customClaims?.superAdmin === true;
+    } catch {
+      isSuperAdmin = false;
+    }
+    admins.push({
+      uid: docSnap.id,
+      email: data.email || '',
+      displayName: data.displayName || 'Admin',
+      phone: data.phone || '',
+      role: data.role || 'admin',
+      isSuperAdmin,
+    });
+  }
+
+  admins.sort((a, b) => Number(b.isSuperAdmin) - Number(a.isSuperAdmin) || a.email.localeCompare(b.email));
+  return { admins };
+});
+
+/**
+ * 5. createAdminAccount (HTTPS Callable — Super Admin Only)
+ * Creates a new Firebase Auth admin user (or promotes an existing user by email),
+ * sets the { admin: true } custom claim, and writes users/{uid} with role: 'admin'.
+ */
+exports.createAdminAccount = onCall(async (request) => {
+  assertSuperAdmin(request);
+
+  const rawEmail = String(request.data?.email || '').trim().toLowerCase();
+  const displayName = String(request.data?.displayName || '').trim();
+  const password = String(request.data?.password || '');
+  const phone = String(request.data?.phone || '').trim().slice(0, 30);
+
+  if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    throw new HttpsError('invalid-argument', 'Please provide a valid email address.');
+  }
+  if (displayName.length < 2 || displayName.length > 100) {
+    throw new HttpsError('invalid-argument', 'Please provide a full name (2–100 characters).');
+  }
+
+  let userRecord = null;
+  let createdNew = false;
+
+  try {
+    userRecord = await adminAuth.getUserByEmail(rawEmail);
+  } catch (err) {
+    if (err.code !== 'auth/user-not-found') {
+      throw new HttpsError('internal', err.message || 'Unable to look up account.');
+    }
+  }
+
+  if (userRecord) {
+    const updatePayload = { displayName };
+    if (password.length > 0) {
+      if (password.length < 6) {
+        throw new HttpsError('invalid-argument', 'Password must be at least 6 characters.');
+      }
+      updatePayload.password = password;
+    }
+    userRecord = await adminAuth.updateUser(userRecord.uid, updatePayload);
+  } else {
+    if (password.length < 6) {
+      throw new HttpsError(
+        'invalid-argument',
+        'A temporary password of at least 6 characters is required for new admin accounts.'
+      );
+    }
+    userRecord = await adminAuth.createUser({
+      email: rawEmail,
+      password,
+      displayName,
+      emailVerified: true,
+    });
+    createdNew = true;
+  }
+
+  const existingClaims = userRecord.customClaims || {};
+  await adminAuth.setCustomUserClaims(userRecord.uid, {
+    ...existingClaims,
+    admin: true,
+  });
+
+  const userRef = db.collection('users').doc(userRecord.uid);
+  const existingDoc = await userRef.get();
+  const baseFields = {
+    uid: userRecord.uid,
+    email: rawEmail,
+    displayName,
+    phone,
+    role: 'admin',
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  if (existingDoc.exists) {
+    await userRef.set(baseFields, { merge: true });
+  } else {
+    await userRef.set({
+      ...baseFields,
+      savedAddresses: [],
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  logger.info('Super Admin provisioned admin account', {
+    by: request.auth.uid,
+    targetUid: userRecord.uid,
+    createdNew,
+  });
+
+  return {
+    uid: userRecord.uid,
+    email: rawEmail,
+    displayName,
+    phone,
+    role: 'admin',
+    isSuperAdmin: existingClaims.superAdmin === true,
+    createdNew,
+  };
+});
+
+/**
+ * 6. revokeAdminAccount (HTTPS Callable — Super Admin Only)
+ * Demotes an admin account back to customer and removes the admin custom claim.
+ */
+exports.revokeAdminAccount = onCall(async (request) => {
+  assertSuperAdmin(request);
+
+  const targetUid = String(request.data?.uid || '').trim();
+  if (!targetUid) {
+    throw new HttpsError('invalid-argument', 'Target UID is required.');
+  }
+  if (targetUid === request.auth.uid) {
+    throw new HttpsError('failed-precondition', 'You cannot revoke your own Super Admin access.');
+  }
+
+  const targetUser = await adminAuth.getUser(targetUid);
+  if (targetUser.customClaims?.superAdmin === true) {
+    throw new HttpsError('failed-precondition', 'Cannot revoke another Super Admin account.');
+  }
+
+  const updatedClaims = { ...(targetUser.customClaims || {}) };
+  delete updatedClaims.admin;
+  await adminAuth.setCustomUserClaims(targetUid, updatedClaims);
+
+  await db.collection('users').doc(targetUid).set(
+    {
+      role: 'customer',
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  logger.info('Super Admin revoked admin access', {
+    by: request.auth.uid,
+    targetUid,
+  });
+
+  return { uid: targetUid, role: 'customer' };
 });

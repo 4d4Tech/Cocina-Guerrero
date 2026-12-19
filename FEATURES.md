@@ -78,9 +78,13 @@ A comprehensive overview of all customer-facing, administrative, architectural, 
 
 - **Role-Protected Access (`AdminPage.jsx`, `ProtectedRoute.jsx`):** Restricted to authenticated accounts with `role: "admin"` in Firestore (`users/{uid}`) or an `admin: true` Firebase custom claim.
 - **Active Orders Queue:** Real-time stream of all incoming food-on-the-go orders showing customer contact info, pickup windows, item modifiers, kitchen notes, totals, and instant status dropdowns (`pending`, `preparing`, `ready`, `completed`, `cancelled`).
-- **Real-Time Menu Stock Management:**
+- **Real-Time Menu Stock & Dish Editor:**
+  - **Add & Edit Menu Items (`MenuItemFormModal.jsx`):** Full dark-mode editor allowing admins to create new dishes or edit existing ones with Firebase Storage photo uploads (or direct image URLs), name, price, category, filter tab, highlight badge, description, display order, Signature Grid toggle, required customer modifier presets, and custom paid add-ons — plus item deletion with inline confirmation.
   - One-click **Seed Menu to Firestore** button to initialize or sync the official 8-item Cocina Guerrero catalog.
   - Instant **Mark Sold Out / Mark In Stock** toggles per dish that propagate live to all customer browsers.
+- **Super Admin Account Management (`AdminAccountsPanel.jsx`):**
+  - Exclusive **Admin Accounts** tab visible only to verified Super Admins (`superAdmin: true` custom claim).
+  - Create new admin logins or promote existing user emails via secure server-side Cloud Functions (`createAdminAccount`, `listAdminUsers`, `revokeAdminAccount`), view all active admins, and revoke non-super-admin access.
 - **Catering Inquiry Management:** View every incoming event request with guest count, event date, selected spreads, and dietary notes; update inquiry status, attach a dollar quote, and send a Chef Response Note directly to the client's portal.
 
 ---

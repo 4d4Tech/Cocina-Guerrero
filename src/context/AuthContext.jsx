@@ -16,6 +16,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [hasAdminClaim, setHasAdminClaim] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [authPromptMessage, setAuthPromptMessage] = useState('');
@@ -28,8 +29,10 @@ export function AuthProvider({ children }) {
         try {
           const tokenResult = await firebaseUser.getIdTokenResult();
           setHasAdminClaim(Boolean(tokenResult?.claims?.admin === true));
+          setIsSuperAdmin(Boolean(tokenResult?.claims?.superAdmin === true));
         } catch {
           setHasAdminClaim(false);
+          setIsSuperAdmin(false);
         }
         const userProfile = await ensureUserProfile(firebaseUser);
         setProfile(userProfile);
@@ -37,6 +40,7 @@ export function AuthProvider({ children }) {
         setUser(null);
         setProfile(null);
         setHasAdminClaim(false);
+        setIsSuperAdmin(false);
       }
       setLoading(false);
     });
@@ -113,7 +117,7 @@ export function AuthProvider({ children }) {
     [user]
   );
 
-  const isAdmin = Boolean(hasAdminClaim || profile?.role === 'admin');
+  const isAdmin = Boolean(isSuperAdmin || hasAdminClaim || profile?.role === 'admin');
 
   const value = useMemo(
     () => ({
@@ -121,6 +125,7 @@ export function AuthProvider({ children }) {
       profile,
       loading,
       isAdmin,
+      isSuperAdmin,
       isLoginModalOpen,
       authPromptMessage,
       openLoginModal,
@@ -136,6 +141,7 @@ export function AuthProvider({ children }) {
       profile,
       loading,
       isAdmin,
+      isSuperAdmin,
       isLoginModalOpen,
       authPromptMessage,
       openLoginModal,
