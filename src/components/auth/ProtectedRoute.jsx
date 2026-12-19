@@ -72,7 +72,7 @@ export default function ProtectedRoute({ children, requireAdmin = false }) {
                 Go to Client Portal
               </Link>
               <Link to="/menu" className="btn btn--outline">
-                Browse El Menú
+                Browse the Menú
               </Link>
             </div>
           </div>

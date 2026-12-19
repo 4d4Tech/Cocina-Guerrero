@@ -39,7 +39,7 @@ export default function MenuPage() {
       <section className="page-hero">
         <div className="container page-hero__inner">
           <span className="eyebrow">Food-on-the-Go • Made Completely From Scratch</span>
-          <h1 className="page-hero__title">El Menú — Cocina Guerrero</h1>
+          <h1 className="page-hero__title">Menú — Cocina Guerrero</h1>
           <p style={{ color: 'var(--text-secondary)', maxWidth: '640px' }}>
             Select any dish to customize proteins, wing flavors, scratch salsas, and add-ons.
             {isLiveFirestore && (

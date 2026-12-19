@@ -40,7 +40,7 @@ export default function SlatePlatterGrid() {
           <div className="section-title-row">
             <span className="section-hairline" aria-hidden="true" />
             <h2 id="el-menu-heading" className="section-title">
-              El Menú • Our Crafted Dishes
+              Menú • Our Crafted Dishes
             </h2>
             <span className="section-hairline" aria-hidden="true" />
           </div>

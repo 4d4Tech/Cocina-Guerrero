@@ -197,7 +197,7 @@ export default function CartDrawer() {
                 navigate('/menu');
               }}
             >
-              Browse El Menú
+              Browse the Menú
             </button>
           </div>
         ) : (

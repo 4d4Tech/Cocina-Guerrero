@@ -89,7 +89,7 @@ export default function MobileMenu({ isOpen, onClose }) {
           style={{ justifyContent: 'flex-start' }}
         >
           <UtensilsCrossed size={16} aria-hidden="true" />
-          El Menú — Order Online
+          Menú — Order Online
         </Link>
         <Link
           to="/catering"
