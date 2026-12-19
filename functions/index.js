@@ -1,10 +1,11 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const logger = require('firebase-functions/logger');
-const admin = require('firebase-admin');
+const { initializeApp } = require('firebase-admin/app');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
-admin.initializeApp();
-const db = admin.firestore();
+initializeApp();
+const db = getFirestore();
 
 const TAX_RATE = 0.0825;
 
@@ -138,7 +139,7 @@ exports.validateAndCreateOrder = onCall(async (request) => {
     status: 'pending',
     pickupTime: String(pickupTime || 'ASAP (20–30 mins)').slice(0, 80),
     notes: String(notes || '').trim().slice(0, 500),
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   };
 
   const docRef = await db.collection('orders').add(orderDoc);
@@ -196,7 +197,7 @@ exports.submitCateringInquiry = onCall(async (request) => {
     dietaryNotes: String(data.dietaryNotes || '').trim().slice(0, 1000),
     estimatedBudget: String(data.estimatedBudget || 'Flexible').slice(0, 80),
     status: 'new',
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   };
 
   const docRef = await db.collection('cateringInquiries').add(inquiryDoc);
