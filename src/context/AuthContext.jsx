@@ -15,6 +15,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [hasAdminClaim, setHasAdminClaim] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [authPromptMessage, setAuthPromptMessage] = useState('');
@@ -24,11 +25,18 @@ export function AuthProvider({ children }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         setUser(firebaseUser);
+        try {
+          const tokenResult = await firebaseUser.getIdTokenResult();
+          setHasAdminClaim(Boolean(tokenResult?.claims?.admin === true));
+        } catch {
+          setHasAdminClaim(false);
+        }
         const userProfile = await ensureUserProfile(firebaseUser);
         setProfile(userProfile);
       } else {
         setUser(null);
         setProfile(null);
+        setHasAdminClaim(false);
       }
       setLoading(false);
     });
@@ -105,7 +113,7 @@ export function AuthProvider({ children }) {
     [user]
   );
 
-  const isAdmin = Boolean(profile?.role === 'admin');
+  const isAdmin = Boolean(hasAdminClaim || profile?.role === 'admin');
 
   const value = useMemo(
     () => ({
