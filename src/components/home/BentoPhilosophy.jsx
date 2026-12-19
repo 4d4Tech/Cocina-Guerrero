@@ -45,13 +45,13 @@ export default function BentoPhilosophy() {
                     Book Private Chef
                   </Link>
                   <a
-                    href="https://instagram.com/cocinaguerrero"
+                    href="https://www.instagram.com/cocinaguerrero81777/"
                     target="_blank"
                     rel="noreferrer"
                     className="btn btn--outline btn--sm"
                   >
                     <Instagram size={15} aria-hidden="true" />
-                    Follow @CocinaGuerrero
+                    Follow @cocinaguerrero81777
                   </a>
                 </div>
               </div>

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Instagram, Facebook, Music2, Mail, Phone } from 'lucide-react';
+import { Instagram, Mail, Phone } from 'lucide-react';
 
 export default function Footer() {
   return (
@@ -9,31 +9,14 @@ export default function Footer() {
           <span className="footer-brand">Cocina Guerrero • Follow The Journey</span>
           <div className="footer-socials" aria-label="Cocina Guerrero social media">
             <a
-              href="https://instagram.com/cocinaguerrero"
+              href="https://www.instagram.com/cocinaguerrero81777/"
               target="_blank"
               rel="noreferrer"
               className="social-icon-btn"
-              aria-label="Cocina Guerrero on Instagram"
+              aria-label="Cocina Guerrero on Instagram (@cocinaguerrero81777)"
+              title="@cocinaguerrero81777 on Instagram"
             >
               <Instagram size={17} aria-hidden="true" />
-            </a>
-            <a
-              href="https://facebook.com/cocinaguerrero"
-              target="_blank"
-              rel="noreferrer"
-              className="social-icon-btn"
-              aria-label="Cocina Guerrero on Facebook"
-            >
-              <Facebook size={17} aria-hidden="true" />
-            </a>
-            <a
-              href="https://tiktok.com/@cocinaguerrero"
-              target="_blank"
-              rel="noreferrer"
-              className="social-icon-btn"
-              aria-label="Cocina Guerrero on TikTok"
-            >
-              <Music2 size={17} aria-hidden="true" />
             </a>
           </div>
         </div>
